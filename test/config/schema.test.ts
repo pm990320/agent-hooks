@@ -141,6 +141,43 @@ describe("StepSchema — optional fields and defaults", () => {
     expect(Array.isArray(step.areas?.["checkout"]?.when)).toBe(true);
   });
 
+  test("accepts related-tests: true and the object form", () => {
+    expect(
+      StepSchema.parse({ run: "bun test {files}", "related-tests": true })[
+        "related-tests"
+      ],
+    ).toBe(true);
+    const step = StepSchema.parse({
+      run: "bun test {files}",
+      "related-tests": {
+        defaults: false,
+        tests: "**/*.steps.ts",
+        map: [{ from: "**/*.feature", to: ["{dir}/{stem}.steps.ts"] }],
+        always: ["test/smoke.test.ts", { when: "config/**", add: "test/config.test.ts" }],
+      },
+    });
+    expect(step["related-tests"]).toMatchObject({ defaults: false });
+  });
+
+  test("rejects related-tests with areas or on a project step", () => {
+    expect(() =>
+      StepSchema.parse({
+        run: "x {files}",
+        "related-tests": true,
+        areas: { app: { when: "app/**", run: "app/" } },
+      }),
+    ).toThrow(/related-tests and areas/);
+    expect(() =>
+      StepSchema.parse({ run: "x", invocation: "project", "related-tests": true }),
+    ).toThrow(/file-scoped step/);
+    expect(() =>
+      StepSchema.parse({ run: "x", scope: "project", "related-tests": true }),
+    ).toThrow(/file-scoped step/);
+    expect(() =>
+      StepSchema.parse({ run: "x", "related-tests": { map: [{ from: "a" }] } }),
+    ).toThrow();
+  });
+
   test("accepts every unmatched value", () => {
     for (const value of ["skip", "all", "smoke"] as const) {
       const step = StepSchema.parse({ run: "x", unmatched: value });

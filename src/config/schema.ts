@@ -74,6 +74,46 @@ const Area = z.object({
 
 const Unmatched = z.enum(["skip", "all", "smoke"]);
 
+// --- Related tests -------------------------------------------------------
+//
+// Maps the changed files to the test files named after them, before the
+// step's command is built. Globs select files; `to` templates name the
+// candidate tests with `{dir}` / `{stem}` / `{name}` / `{ext}` tokens and
+// `{a,b}` alternations. A glob starting with `!` excludes.
+
+const RelatedTestRule = z
+  .object({
+    /** Changed source files this rule applies to. */
+    from: StringOrArray,
+    /** Candidate test paths; kept only when the file exists. */
+    to: StringOrArray,
+  })
+  .strict();
+
+const RelatedTestsAlwaysEntry = z.union([
+  NonEmptyString,
+  z
+    .object({
+      /** Add `add` only when a changed file matches one of these globs. */
+      when: StringOrArray,
+      add: StringOrArray,
+    })
+    .strict(),
+]);
+
+const RelatedTestsSchema = z
+  .object({
+    /** Keep the built-in JS/TS rules. Default true. */
+    defaults: z.boolean().optional(),
+    /** Extra globs for files that are tests themselves (passed through). */
+    tests: StringOrArray.optional(),
+    /** Extra source → test rules. */
+    map: z.array(RelatedTestRule).optional(),
+    /** Test files added whenever the step runs, or when `when` matches. */
+    always: z.array(RelatedTestsAlwaysEntry).optional(),
+  })
+  .strict();
+
 // --- Prompt templates (PLAN §6a.3) ---------------------------------------
 
 const StepPrompts = z
@@ -105,6 +145,12 @@ export const StepSchema = z
     artifacts: z.array(NonEmptyString).default([]),
     areas: z.record(NonEmptyString, Area).optional(),
     unmatched: Unmatched.optional(),
+    /**
+     * Replace the step's file list with the test files named after the
+     * changed files (`true` = built-in JS/TS conventions). See
+     * docs/pipelines-and-steps.md#related-tests-by-name.
+     */
+    "related-tests": z.union([z.literal(true), RelatedTestsSchema]).optional(),
     "when-changed": WhenChangedSchema.optional(),
     prompts: StepPrompts.optional(),
     env: z.record(NonEmptyString, NonEmptyString).optional(),
@@ -135,6 +181,22 @@ export const StepSchema = z
     weight: z.number().positive().optional(),
   })
   .superRefine((step, ctx) => {
+    if (step["related-tests"] !== undefined) {
+      if (step.areas !== undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["related-tests"],
+          message: "related-tests and areas both rewrite the file list; use one",
+        });
+      }
+      if (step.invocation === "project" || step.scope === "project") {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["related-tests"],
+          message: "related-tests needs a file-scoped step, not a project one",
+        });
+      }
+    }
     if (
       step.shard === "targets" &&
       step.invocation !== "per-file" &&
@@ -348,5 +410,6 @@ export const ConfigSchema = z
 
 export type Config = z.infer<typeof ConfigSchema>;
 export type Step = z.infer<typeof StepSchema>;
+export type RelatedTestsConfig = z.infer<typeof RelatedTestsSchema>;
 export type Pipeline = z.infer<typeof PipelineSchema>;
 export type ConfigInput = z.input<typeof ConfigSchema>;

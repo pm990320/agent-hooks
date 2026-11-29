@@ -101,7 +101,9 @@ burden for a tool that doesn't know about your framework.
 
 If you need import-level precision, your test runner probably has it
 (`vitest --related`, Jest `--findRelatedTests`) — use `run.files`
-to wire it into an agent-hooks step directly.
+to wire it into an agent-hooks step directly. If it doesn't (Bun,
+`node --test`, pytest, `go test`), [`related-tests:`](./pipelines-and-steps.md#related-tests-by-name)
+selects the tests named after the changed files.
 
 ## Fast defaults
 

@@ -187,6 +187,7 @@ steps:
 | `when-changed` | object | — | Gate the step on a change-path glob + since-ref (see [testing](./testing.md#change-gates)) |
 | `areas` | map | — | Logical-area map that rewrites `{files}` when changes touch specific globs (see [Area maps](#area-maps)) |
 | `unmatched` | `skip` \| `all` \| `smoke` | `skip` | What to do when no area matched. `skip` → skip the step; `all` → fall through to project variant; `smoke` → use the `smoke` area's `run` selectors. |
+| `related-tests` | `true` \| object | — | Replace `{files}` with the test files named after the changed files (see [Related tests](#related-tests)) |
 | `description` | string | — | Shown in `agent-hooks list` |
 
 ### Step env
@@ -296,6 +297,44 @@ Semantics:
     area is defined, this falls back to `skip`
 
 `projectForced` (e.g. `--all`) bypasses area resolution entirely.
+
+### Related tests
+
+`related-tests:` maps a step's changed files to the test files named
+after them, for test runners with no related mode of their own (Bun,
+`node --test`, pytest, `go test`). `true` uses the built-in JS/TS
+conventions; the object form extends or replaces them:
+
+```yaml
+steps:
+  test:
+    run:
+      files: bun test {files}
+      project: bun test
+    files: "**/*.{ts,tsx,vue,feature}"
+    related-tests:
+      defaults: true                # keep the built-in JS/TS rules (default)
+      tests: "**/*.steps.ts"        # extra globs for files that are tests
+      map:                          # extra source → test rules
+        - from: "**/*.feature"
+          to: "{dir}/{stem}.steps.ts"
+      always:                       # extra tests, if they exist
+        - test/smoke.test.ts                          # whenever the step runs
+        - { when: "config/**", add: test/config.test.ts }  # when config/ changed
+```
+
+| Field | Type | Description |
+|---|---|---|
+| `defaults` | boolean | Keep the built-in rules: `*.test.*` / `*.spec.*` beside the source or in `__tests__/`, for ts/tsx/js/jsx/mjs/cjs and `.vue` sources, ignoring `.d.ts`. Default `true` |
+| `tests` | glob \| glob[] | Files that are tests themselves; an edited one is passed through |
+| `map` | `{ from, to }[]` | `from`: globs of source files (`!glob` excludes). `to`: path templates with `{dir}`, `{subdir}`, `{name}`, `{stem}`, `{ext}` and `{a,b}` alternations |
+| `always` | (path \| `{ when, add }`)[] | Tests to add: a path when the step runs at all, `{ when, add }` when a changed file matches `when` |
+
+Only candidates that exist are kept. When the mapping selects nothing
+after a file selection, the step is skipped (`no related tests for N
+changed files`) rather than run with an empty list. It is a name match,
+not an import graph, so keep the full suite in CI. Full semantics in
+[pipelines-and-steps](./pipelines-and-steps.md#related-tests-by-name).
 
 ## Pipelines
 

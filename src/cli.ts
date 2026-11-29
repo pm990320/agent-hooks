@@ -7,6 +7,7 @@ import { registerHookCommand } from "./commands/hook.ts";
 import { registerInitCommand } from "./commands/init.ts";
 import { registerInstallCommand } from "./commands/install.ts";
 import { registerListCommand } from "./commands/list.ts";
+import { registerRelatedCommand } from "./commands/related.ts";
 import {
   registerCiCommand,
   registerRunCommand,
@@ -47,6 +48,7 @@ export function buildProgram(): Command {
   registerCiCommand(program);
   registerFixCommand(program);
   registerListCommand(program);
+  registerRelatedCommand(program);
   registerShortcutCommand(program, "lint", "Shortcut for `run lint`");
   registerShortcutCommand(program, "test", "Shortcut for `run test`");
   registerShortcutCommand(program, "build", "Shortcut for `run build`");

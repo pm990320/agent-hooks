@@ -113,6 +113,21 @@ test:
   files: "**/*.{ts,tsx,js,jsx}"
 ```
 
+**Bun test / node --test** (no related mode: agent-hooks maps changed
+files to the tests named after them, `src/a.ts` → `src/a.test.ts`):
+```yaml
+test:
+  run:
+    files: bun test {files}
+    project: bun test
+  files: "**/*.{ts,tsx,js,jsx,vue}"
+  related-tests: true
+```
+Name-based, not an import graph: keep the full suite in CI. Check the
+mapping with `agent-hooks related --step test <files>`. Rules for other
+languages (`foo.py` → `test_foo.py`, `foo.go` → `foo_test.go`) go in
+`related-tests: { map: [{ from, to }] }`.
+
 **pytest** (Python — needs pytest-testmon for related-test mode):
 ```yaml
 test:
