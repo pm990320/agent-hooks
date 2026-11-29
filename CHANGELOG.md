@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.6.0](https://github.com/pm990320/agent-hooks/compare/v0.5.0...v0.6.0) (2026-11-29)
+
+
+### Features
+
+* add a `check:` shell-command kind to step requires ([e5e9664](https://github.com/pm990320/agent-hooks/commit/e5e9664a9dc79cb8b0f965ea1914ca8aa5bf7a4f))
+* map changed files to related tests by name (related-tests) ([d70529a](https://github.com/pm990320/agent-hooks/commit/d70529a834f9f9fca62a723e3263a4a7a458e22f))
+* map changed files to related tests by name (related-tests) ([71384d2](https://github.com/pm990320/agent-hooks/commit/71384d2554d43f308ae9814cdffd9f817fb4bde2))
+
 ## [0.5.0](https://github.com/pm990320/agent-hooks/compare/v0.4.0...v0.5.0) (2026-11-23)
 
 
