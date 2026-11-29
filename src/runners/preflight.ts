@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import nodeFs from "node:fs/promises";
 import path from "node:path";
 import type { Step } from "../config/schema.ts";
@@ -17,6 +18,11 @@ export interface PreflightResolver {
   getEnv(name: string): string | null;
   /** Filesystem adapter for `path:` and `file:` checks. */
   readonly fs: PreflightFs;
+  /**
+   * Run a `check:` shell command in `cwd`; true when it exits 0.
+   * Defaults to `sh -c` with the process env when omitted.
+   */
+  readonly runCheck?: (command: string, cwd: string) => Promise<boolean>;
 }
 
 export interface PreflightFailure {
@@ -69,6 +75,11 @@ export async function evaluatePreflight(
       if (!(await resolver.fs.exists(abs))) {
         failures.push({ reason: "node_modules/ not present" });
       }
+    } else {
+      const runCheck = resolver.runCheck ?? runShellCheck;
+      if (!(await runCheck(req.check, cwd))) {
+        failures.push({ reason: `check failed: ${req.check}` });
+      }
     }
   }
   return { ok: failures.length === 0, failures };
@@ -113,9 +124,30 @@ async function which(cmd: string): Promise<string | null> {
   return null;
 }
 
+/** Longest a `check:` command may run before it counts as failed. */
+export const CHECK_TIMEOUT_MS = 30_000;
+
+/** Run `command` with `sh -c` in `cwd`, output discarded; true on exit 0. */
+export function runShellCheck(command: string, cwd: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const child = spawn("sh", ["-c", command], {
+      cwd,
+      stdio: "ignore",
+      timeout: CHECK_TIMEOUT_MS,
+    });
+    child.on("error", () => {
+      resolve(false);
+    });
+    child.on("close", (code) => {
+      resolve(code === 0);
+    });
+  });
+}
+
 export const defaultPreflightResolver: PreflightResolver = {
   whichCommand: which,
   getEnv: (name) => process.env[name] ?? null,
+  runCheck: runShellCheck,
   fs: {
     async exists(filePath) {
       try {

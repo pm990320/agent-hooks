@@ -50,6 +50,8 @@ const RequireCheck = z.union([
   z.object({ file: NonEmptyString }),
   z.object({ env: NonEmptyString }),
   z.object({ "node-modules": z.literal(true) }),
+  /** A shell command that exits 0 when the requirement is met. */
+  z.object({ check: NonEmptyString }),
 ]);
 
 const OnMissing = z.enum(["warn", "warn-skip", "skip", "fail"]);

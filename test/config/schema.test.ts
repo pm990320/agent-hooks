@@ -113,9 +113,10 @@ describe("StepSchema — optional fields and defaults", () => {
         { file: ".eslintrc.json" },
         { env: "NODE_ENV" },
         { "node-modules": true },
+        { check: "python3 -c 'import yaml'" },
       ],
     });
-    expect(step.requires).toHaveLength(5);
+    expect(step.requires).toHaveLength(6);
   });
 
   test("accepts area map with string when + string run", () => {

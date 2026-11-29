@@ -221,11 +221,34 @@ Each entry is one of:
 | `{ file: "<rel-or-abs>" }` | Same as `path` — kept for readability when you mean a file. |
 | `{ env: "<NAME>" }` | Env var `<NAME>` is set to a non-empty value. |
 | `{ node-modules: true }` | The repo has a top-level `node_modules/` directory. **Note:** this checks for the directory's existence, not for any specific binary under `node_modules/.bin`. Combine with a `command:` check if you need both. |
+| `{ check: "<shell command>" }` | The command exits 0. Runs with `sh -c` in the step's directory, output discarded, 30s limit. For anything the other shapes can't say: a Python module is importable, an env var names an existing file. |
 
 When a check fails, the step's `on-missing` policy decides whether to
 fail (`fail`), warn but still run (`warn`), warn-and-skip (`warn-skip`),
 or silently skip (`skip`). The default is `fail` for manual/CI
 invocations and `warn-skip` for git-hook and agent-hook contexts.
+
+To skip only the tests that need a missing tool, and say so in the
+summary (`SKIPPED (missing: …)`), give that step a `check:`:
+
+```yaml
+steps:
+  test-python:
+    run: python3 -m pytest tests/
+    requires:
+      - check: python3 -c 'import yaml'
+    on-missing: warn-skip
+  test-browser:
+    run: bun test e2e/
+    requires:
+      - env: CHROME_BIN
+      - check: test -x "$CHROME_BIN"
+    on-missing: warn-skip
+```
+
+`check:` commands run during preflight, before the step, so keep them
+fast. Like `env:`, they see the agent-hooks process environment, not
+the step's `env:` block.
 
 To skip a tool when its optional config file is absent:
 
