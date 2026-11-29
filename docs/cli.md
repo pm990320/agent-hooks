@@ -12,6 +12,7 @@ Every command accepts `--help`. The program itself accepts `--version`.
 | [`run`](#run) | Run any pipeline or step with explicit scope |
 | [`fix`](#fix) | Run a step's `fix:` command (e.g. `fix lint`) |
 | [`list`](#list) | List configured steps and pipelines |
+| [`related`](#related) | Print the test files a step's `related-tests:` rules select |
 | [`lint` / `test` / `build` / `typecheck` / `format`](#shortcuts) | Shortcuts for `run <name>` |
 | [`hook`](#hook) | Canonical agent hook entry point |
 | [`agent`](#agent) | Install/list/uninstall agent integrations and skill files |
@@ -172,6 +173,26 @@ agent-hooks list
 
 In monorepo mode, `list` groups targets by root vs workspace and shows
 workspace discovery warnings.
+
+### `related`
+
+Print the test files that a step's
+[`related-tests:`](./pipelines-and-steps.md#related-tests-by-name) rules
+select for the given files, one per line, sorted. The same resolution
+the step runner uses, for scripts and debugging.
+
+```
+agent-hooks related [--step <name>] <files...>
+```
+
+- Input paths are relative to the current directory.
+- Output paths are relative to the config's root, the directory the
+  step runs in (a workspace root when run inside a workspace), and
+  start with `./`, as `{files}` does.
+- `--step <name>` uses that step's rules and applies its `files:` glob
+  first. Without it, the one step that has `related-tests:` is used, or
+  the built-in rules when none does; several such steps need `--step`.
+- No output and exit 0 when nothing matches.
 
 ### Shortcuts
 

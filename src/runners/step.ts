@@ -3,6 +3,11 @@ import path from "node:path";
 import type { Step } from "../config/schema.ts";
 import { resolveAreas, type AreaDecision } from "./areas.ts";
 import {
+  resolveRelatedTests,
+  resolveRelatedTestsConfig,
+  type RelatedTestsResult,
+} from "./related-tests.ts";
+import {
   formatShard,
   NO_SHARD,
   shardEnv,
@@ -476,6 +481,24 @@ function targetKey(target: InvocationTarget): string {
 }
 
 /**
+ * Map the step's files to related tests when it has `related-tests:`.
+ * Returns null when the step does not use it, the run is project-forced,
+ * or there are no files to map.
+ */
+async function relatedTestFiles(
+  options: StepRunOptions,
+): Promise<RelatedTestsResult | null> {
+  const related = options.step["related-tests"];
+  if (related === undefined || options.projectForced) return null;
+  if (options.files.length === 0) return null;
+  return resolveRelatedTests(
+    resolveRelatedTestsConfig(related),
+    options.files,
+    options.cwd,
+  );
+}
+
+/**
  * The target keys a fan-out step would invoke for these options, for the
  * shard planner. Mirrors `runStep`'s dispatch: returns `null` whenever
  * the step would make at most one invocation (non-fan-out mode, project
@@ -487,7 +510,7 @@ export async function resolveShardTargets(
 ): Promise<readonly string[] | null> {
   const mode = deriveEffectiveMode(options.step, options.projectForced ?? false);
   if (!isFanOut(mode)) return null;
-  let files = options.files;
+  let files = (await relatedTestFiles(options))?.files ?? options.files;
   const decision = resolveAreas(options.step, options.files);
   if (decision) {
     if (decision.kind !== "rewrite") return null;
@@ -560,6 +583,11 @@ export async function runStep(
   // Passing `null` back means "no areas defined" — carry on.
   let effectiveFiles: readonly string[] = options.files;
   let areaDecision: AreaDecision | undefined;
+  // Related tests replace the file list with the tests named after it.
+  // An empty mapping then follows the empty-list rules below, with the
+  // mapping's own skip reason.
+  const related = await relatedTestFiles(options);
+  if (related) effectiveFiles = related.files;
   if (!projectForced) {
     const decision = resolveAreas(step, options.files);
     if (decision) {
@@ -621,7 +649,11 @@ export async function runStep(
     }
     if (options.filesSelected) {
       return skipped(
-        step.files ? `no files matched ${step.files}` : "no files selected",
+        related
+          ? related.reason
+          : step.files
+            ? `no files matched ${step.files}`
+            : "no files selected",
         startedAt,
         areaDecision,
         effectiveFiles,

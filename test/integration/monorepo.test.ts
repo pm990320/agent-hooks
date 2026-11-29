@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import fs from "node:fs/promises";
 import path from "node:path";
 import { runCli } from "./support/cli.ts";
 import { buildClaudeInput } from "./support/claude-input.ts";
@@ -191,5 +192,45 @@ describe("monorepo lifecycle", () => {
     for (const marker of ["ROOT cwd=", "SERVICE_A_LINT cwd=", "SERVICE_B_LINT cwd="]) {
       expect(combined.split(marker)).toHaveLength(2);
     }
+  });
+
+  test("related-tests maps a workspace's files to workspace-relative tests", async () => {
+    const workspace = path.join(fixture.cwd, "services", "service-a");
+    await fs.writeFile(
+      path.join(workspace, ".config", "agent-hooks.yml"),
+      [
+        "name: service-a",
+        "steps:",
+        "  test:",
+        "    run:",
+        "      files: printf 'RELATED %s\\n' {files}",
+        "      project: echo FULL_SUITE",
+        '    files: "**/*.ts"',
+        "    related-tests: true",
+        "",
+      ].join("\n"),
+    );
+    await fs.writeFile(path.join(workspace, "src", "a.test.ts"), "");
+    await fs.mkdir(path.join(fixture.cwd, "shared"), { recursive: true });
+    await fs.writeFile(path.join(fixture.cwd, "shared", "a.test.ts"), "");
+
+    const result = await runCli(
+      ["run", "test", "--files", "services/service-a/src/a.ts", "shared/a.ts"],
+      { cwd: fixture.cwd },
+    );
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("RELATED ./src/a.test.ts");
+    expect(result.stdout).not.toContain("shared/a.test.ts");
+
+    const none = await runCli(
+      ["run", "test", "--files", "services/service-a/src/nothing.ts"],
+      { cwd: fixture.cwd },
+    );
+    expect(none.exitCode).toBe(0);
+    expect(none.stdout).toContain("no related tests for 1 changed file");
+    expect(none.stdout).not.toContain("FULL_SUITE");
+
+    const cli = await runCli(["related", "src/a.ts"], { cwd: workspace });
+    expect(cli.stdout).toBe("./src/a.test.ts\n");
   });
 });

@@ -954,3 +954,129 @@ describe("resolveShardTargets", () => {
     ).toBeNull();
   });
 });
+
+// --- runStep: related tests by name -------------------------------------
+
+describe("runStep — related-tests", () => {
+  async function tree(...files: string[]): Promise<string> {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "agent-hooks-step-related-"));
+    for (const file of files) {
+      await fs.mkdir(path.join(dir, path.dirname(file)), { recursive: true });
+      await fs.writeFile(path.join(dir, file), "");
+    }
+    return dir;
+  }
+
+  const step = parseStep({
+    run: { files: "bun test {files}", project: "bun test" },
+    files: "**/*.{ts,tsx}",
+    "related-tests": true,
+  });
+
+  test("{files} becomes the related tests", async () => {
+    const cwd = await tree("src/a.test.ts", "src/b.test.ts");
+    const { calls, exec } = recordExec();
+    const result = await runStep(
+      baseOpts({ step, cwd, files: ["src/b.ts", "src/a.ts"], filesSelected: true }),
+      exec,
+    );
+    expect(calls.map((call) => call.command)).toEqual([
+      "bun test './src/a.test.ts' './src/b.test.ts'",
+    ]);
+    expect(result.files).toEqual(["./src/a.test.ts", "./src/b.test.ts"]);
+  });
+
+  test("no related tests after a selection skips with the reason", async () => {
+    const cwd = await tree();
+    const { calls, exec } = recordExec();
+    const result = await runStep(
+      baseOpts({ step, cwd, files: ["src/a.ts"], filesSelected: true }),
+      exec,
+    );
+    expect(result.status).toBe("skipped");
+    expect(result.reason).toBe("no related tests for 1 changed file");
+    expect(calls).toHaveLength(0);
+  });
+
+  test("no related tests without a selection runs the project variant", async () => {
+    const cwd = await tree();
+    const { calls, exec } = recordExec();
+    await runStep(baseOpts({ step, cwd, files: ["src/a.ts"] }), exec);
+    expect(calls.map((call) => call.command)).toEqual(["bun test"]);
+  });
+
+  test("projectForced bypasses the mapping", async () => {
+    const cwd = await tree("src/a.test.ts");
+    const { calls, exec } = recordExec();
+    await runStep(
+      baseOpts({ step, cwd, files: ["src/a.ts"], projectForced: true }),
+      exec,
+    );
+    expect(calls.map((call) => call.command)).toEqual(["bun test"]);
+  });
+
+  test("per-file invocation fans out over the tests", async () => {
+    const cwd = await tree("a_test.go", "b_test.go");
+    const goStep = parseStep({
+      run: "go test {file}",
+      invocation: "per-file",
+      "related-tests": {
+        defaults: false,
+        map: [{ from: "**/*.go", to: "{dir}/{stem}_test.go" }],
+      },
+    });
+    const { calls, exec } = recordExec();
+    await runStep(baseOpts({ step: goStep, cwd, files: ["a.go", "b.go"] }), exec);
+    expect(calls.map((call) => call.command).sort()).toEqual([
+      "go test './a_test.go'",
+      "go test './b_test.go'",
+    ]);
+  });
+
+  test("per-directory {dir} is a ./ package path for go test", async () => {
+    const cwd = await tree("internal/auth/token_test.go", "main_test.go");
+    const goStep = parseStep({
+      run: "go test {dir}",
+      invocation: "per-directory",
+      "dir-from": "parent",
+      "related-tests": {
+        defaults: false,
+        map: [{ from: "**/*.go", to: "{dir}/{stem}_test.go" }],
+      },
+    });
+    const { calls, exec } = recordExec();
+    await runStep(
+      baseOpts({ step: goStep, cwd, files: ["internal/auth/token.go", "main.go"] }),
+      exec,
+    );
+    expect(calls.map((call) => call.command)).toEqual([
+      "go test '.'",
+      "go test './internal/auth'",
+    ]);
+  });
+
+  test("resolveShardTargets sees the mapped tests", async () => {
+    const cwd = await tree("a.test.ts");
+    const perFile = parseStep({
+      run: "bun test {file}",
+      invocation: "per-file",
+      "related-tests": true,
+    });
+    expect(
+      await resolveShardTargets(baseOpts({ step: perFile, cwd, files: ["a.ts"] })),
+    ).toEqual(["./a.test.ts"]);
+  });
+
+  test("steps without related-tests keep {files} unchanged", async () => {
+    const { calls, exec } = recordExec();
+    await runStep(
+      baseOpts({
+        step: parseStep({ run: "bun test {files}" }),
+        files: ["src/a.ts"],
+        filesSelected: true,
+      }),
+      exec,
+    );
+    expect(calls.map((call) => call.command)).toEqual(["bun test 'src/a.ts'"]);
+  });
+});

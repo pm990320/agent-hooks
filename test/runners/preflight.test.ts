@@ -7,6 +7,7 @@ import {
   defaultPreflightResolver,
   evaluatePreflight,
   resolvePreflightPolicy,
+  runShellCheck,
   type PreflightFs,
   type PreflightResolver,
 } from "../../src/runners/preflight.ts";
@@ -263,6 +264,58 @@ describe("defaultPreflightResolver", () => {
       ).toBeNull();
     } finally {
       process.env["PATH"] = original;
+    }
+  });
+});
+
+describe("check: requirements", () => {
+  test("a fake runCheck decides, and failures name the command", async () => {
+    const seen: string[] = [];
+    const resolver: PreflightResolver = {
+      ...memResolver({}),
+      runCheck: (command, cwd) => {
+        seen.push(`${cwd}:${command}`);
+        return Promise.resolve(command.includes("yaml"));
+      },
+    };
+    const decision = await evaluatePreflight(
+      step({
+        requires: [
+          { check: "python3 -c 'import yaml'" },
+          { check: 'test -x "$CHROME_BIN"' },
+        ],
+      }),
+      "/repo",
+      resolver,
+    );
+    expect(seen).toEqual([
+      "/repo:python3 -c 'import yaml'",
+      '/repo:test -x "$CHROME_BIN"',
+    ]);
+    expect(decision.failures).toEqual([
+      { reason: 'check failed: test -x "$CHROME_BIN"' },
+    ]);
+  });
+
+  test("without runCheck the shell decides", async () => {
+    const ok = await evaluatePreflight(
+      step({ requires: [{ check: "true" }] }),
+      os.tmpdir(),
+      memResolver({}),
+    );
+    expect(ok.ok).toBe(true);
+  });
+
+  test("runShellCheck: exit codes, cwd, and spawn errors", async () => {
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "agent-hooks-check-"));
+    try {
+      await fs.writeFile(path.join(tmp, "marker"), "");
+      expect(await runShellCheck("test -f marker", tmp)).toBe(true);
+      expect(await runShellCheck("exit 3", tmp)).toBe(false);
+      expect(await runShellCheck("true", path.join(tmp, "missing-dir"))).toBe(false);
+      expect(defaultPreflightResolver.runCheck).toBe(runShellCheck);
+    } finally {
+      await fs.rm(tmp, { recursive: true, force: true });
     }
   });
 });

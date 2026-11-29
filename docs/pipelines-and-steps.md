@@ -366,19 +366,23 @@ test:
 `--findRelatedTests` is Jest's equivalent — it uses the module
 resolver to find test files that depend on the changed sources.
 
-**Bun test** (no built-in related-test flag):
+**Bun test** (no built-in related mode: use `related-tests:`):
 
 ```yaml
 test:
-  run: bun test {files}
-  files: "**/*.test.{ts,tsx}"
+  run:
+    files: bun test {files}
+    project: bun test
+  files: "**/*.{ts,tsx,js,jsx,mjs,cjs,vue}"
+  related-tests: true
 ```
 
-Bun's test runner doesn't have a `--related` mode. Passing test
-file paths directly works when the agent edits a test file, but
-won't catch source-file changes that break a test elsewhere. If
-your project uses Bun as the runtime but vitest as the test runner,
-prefer the vitest recipe above.
+Bun's test runner has no related mode, so agent-hooks maps the
+changed files to their tests by name: editing `src/auth.ts` runs
+`src/auth.test.ts` and `src/__tests__/auth.spec.ts` if they exist, and
+an edited test runs itself. See [Related tests by
+name](#related-tests-by-name). The same works for `node --test`, and
+for any runner without a related mode.
 
 **pytest** (Python):
 
@@ -420,6 +424,138 @@ test:
 Cargo doesn't have a per-file related-test mode. Its incremental
 compilation makes full `cargo test` fast enough for most projects.
 
+### Related tests by name
+
+`related-tests:` replaces a step's file list with the test files
+*named after* the changed files, before `{files}` (or `{file}`, or
+stdin) is filled in. It is for runners with no related mode of their
+own: Bun, `node --test`, pytest without testmon, `go test`.
+
+```yaml
+test:
+  run:
+    files: bun test {files}
+    project: bun test
+  files: "**/*.{ts,tsx,vue,feature}"
+  related-tests:
+    tests: "**/*.steps.ts"               # also tests: pass through when edited
+    map:
+      - from: "**/*.feature"             # Gherkin feature → its step file
+        to: "{dir}/{stem}.steps.ts"
+    always:
+      - when: "config/**"                # anything under config/ changed
+        add: test/config.test.ts
+```
+
+For each file that passed the step's `files:` glob:
+
+1. A **test file** (matches a `tests` glob) is kept as it is.
+2. Any other file goes through every `map` rule whose `from` globs
+   match it. Each `to` template names candidate tests.
+3. A candidate is kept only if the file exists, so deleted files and
+   missing tests drop out. The result is de-duplicated and sorted.
+4. `always` entries are added: a plain path whenever the step runs at
+   all, a `{ when, add }` entry when a changed file matches `when`
+   (that one can start a run by itself). Missing paths drop out.
+
+`related-tests: true` uses the built-in JavaScript / TypeScript rules
+alone:
+
+| Built-in | Value |
+|---|---|
+| Test files | `**/*.{test,spec}.{ts,tsx,js,jsx,mjs,cjs}` |
+| Sources | `**/*.{ts,tsx,js,jsx,mjs,cjs,vue}`, except `*.d.ts` |
+| Their tests | `{dir}/{stem}.{test,spec}.<any of those extensions>` and the same under `{dir}/__tests__/` |
+
+`tests` and `map` add to the built-ins; `defaults: false` drops them,
+for non-JS projects.
+
+**Templates.** A `to` template is a path relative to the step's
+directory with these tokens, shown for `src/lib/foo.ts` matched by
+`from: "src/**/*.ts"`:
+
+| Token | Value |
+|---|---|
+| `{dir}` | `src/lib`: the file's directory (`.` at the root) |
+| `{subdir}` | `lib`: the directory below the `from` glob's fixed prefix |
+| `{name}` | `foo.ts` |
+| `{stem}` | `foo`: the name without its last extension |
+| `{ext}` | `ts` |
+| `{a,b}` | alternation: one candidate per option |
+
+A `from` entry starting with `!` excludes files (`["src/**/*.ts",
+"!src/generated/**"]`).
+
+More rules:
+
+```yaml
+# Python: foo.py → test_foo.py beside it or under tests/
+related-tests:
+  defaults: false
+  tests: "**/test_*.py"
+  map:
+    - from: "**/*.py"
+      to: ["{dir}/test_{stem}.py", "tests/{dir}/test_{stem}.py"]
+
+# Go: foo.go → foo_test.go, then one `go test` per package directory
+# that has one (go test takes packages, not files)
+run: go test {dir}
+invocation: per-directory
+dir-from: parent
+related-tests:
+  defaults: false
+  tests: "**/*_test.go"
+  map:
+    - from: "**/*.go"
+      to: "{dir}/{stem}_test.go"
+
+# A mirrored tree: src/runners/step.ts → test/runners/step.test.ts
+related-tests:
+  map:
+    - from: "src/**/*.ts"
+      to: "test/{subdir}/{stem}.test.ts"
+```
+
+**When nothing is selected.** If the changed files map to no tests
+after a file selection (`--files`, `--staged`, `--changed`, a git hook,
+an agent edit), the step is skipped with `no related tests for N changed
+files`, the same way an unmatched `files:` glob skips. It never runs
+the test command with an empty list, which most runners read as "run
+everything". `fallback:` still runs if you define one. With no file
+selection (a bare `ci` with no scope flag) an empty mapping runs the
+`project` variant instead, as an empty `files:` match does. `--all`
+skips the mapping and runs the `project` variant.
+
+**Paths.** Files in and out are relative to the directory the step runs
+in. In a monorepo that is the workspace root, and only that workspace's
+changed files are mapped. Selected tests start with `./`
+(`./src/auth.test.ts`): `bun test` reads a bare argument as a name
+filter, which would also match `other/src/auth.test.ts` and would skip
+a file not named `*.test.*` such as `login.steps.ts`. With the prefix
+every runner takes them as paths, and `{dir}` in per-directory mode is
+a package path (`./internal/auth`) that `go test` accepts.
+
+**It is a name match, not an import graph.** Editing `src/db.ts` runs
+`src/db.test.ts`, not the forty tests that import `db.ts`. That is
+deliberate: on a widely imported module an import graph selects most
+of the suite, and a pre-push hook takes minutes. What it misses: a test
+named after something else that breaks through an import, tests for a
+changed fixture or config file (add those with `always`), and tests
+that don't follow the naming convention. Keep the full suite in CI
+(`agent-hooks ci --all` runs the `project` variant).
+
+To see what a step would select, run
+[`agent-hooks related`](./cli.md#related):
+
+```
+$ agent-hooks related --step test src/auth.ts features/login.feature
+./features/login.steps.ts
+./src/auth.test.ts
+```
+
+`related-tests:` cannot be combined with `areas:` (both rewrite the
+file list) or with a project-scoped step.
+
 ### How it works with agent hooks
 
 When a coding agent edits a file, the `PostToolUse` hook fires
@@ -437,7 +573,7 @@ the agent actually edited `package.json` — not on every edit.
 
 | Variable | Modes | Value |
 |---|---|---|
-| `{files}` | `args`, `xargs` | Shell-quoted, space-joined |
+| `{files}` | `args`, `xargs` | Shell-quoted, space-joined. With `related-tests:`, the related test files |
 | `{file}` | `per-file` | One file at a time |
 | `{dir}` | `per-directory`, `per-marker-dir` | Current grouped directory target |
 | `{files_newline}` | any | Newline-joined |

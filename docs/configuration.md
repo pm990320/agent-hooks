@@ -187,6 +187,7 @@ steps:
 | `when-changed` | object | — | Gate the step on a change-path glob + since-ref (see [testing](./testing.md#change-gates)) |
 | `areas` | map | — | Logical-area map that rewrites `{files}` when changes touch specific globs (see [Area maps](#area-maps)) |
 | `unmatched` | `skip` \| `all` \| `smoke` | `skip` | What to do when no area matched. `skip` → skip the step; `all` → fall through to project variant; `smoke` → use the `smoke` area's `run` selectors. |
+| `related-tests` | `true` \| object | — | Replace `{files}` with the test files named after the changed files (see [Related tests](#related-tests)) |
 | `description` | string | — | Shown in `agent-hooks list` |
 
 ### Step env
@@ -220,11 +221,34 @@ Each entry is one of:
 | `{ file: "<rel-or-abs>" }` | Same as `path` — kept for readability when you mean a file. |
 | `{ env: "<NAME>" }` | Env var `<NAME>` is set to a non-empty value. |
 | `{ node-modules: true }` | The repo has a top-level `node_modules/` directory. **Note:** this checks for the directory's existence, not for any specific binary under `node_modules/.bin`. Combine with a `command:` check if you need both. |
+| `{ check: "<shell command>" }` | The command exits 0. Runs with `sh -c` in the step's directory, output discarded, 30s limit. For anything the other shapes can't say: a Python module is importable, an env var names an existing file. |
 
 When a check fails, the step's `on-missing` policy decides whether to
 fail (`fail`), warn but still run (`warn`), warn-and-skip (`warn-skip`),
 or silently skip (`skip`). The default is `fail` for manual/CI
 invocations and `warn-skip` for git-hook and agent-hook contexts.
+
+To skip only the tests that need a missing tool, and say so in the
+summary (`SKIPPED (missing: …)`), give that step a `check:`:
+
+```yaml
+steps:
+  test-python:
+    run: python3 -m pytest tests/
+    requires:
+      - check: python3 -c 'import yaml'
+    on-missing: warn-skip
+  test-browser:
+    run: bun test e2e/
+    requires:
+      - env: CHROME_BIN
+      - check: test -x "$CHROME_BIN"
+    on-missing: warn-skip
+```
+
+`check:` commands run during preflight, before the step, so keep them
+fast. Like `env:`, they see the agent-hooks process environment, not
+the step's `env:` block.
 
 To skip a tool when its optional config file is absent:
 
@@ -296,6 +320,44 @@ Semantics:
     area is defined, this falls back to `skip`
 
 `projectForced` (e.g. `--all`) bypasses area resolution entirely.
+
+### Related tests
+
+`related-tests:` maps a step's changed files to the test files named
+after them, for test runners with no related mode of their own (Bun,
+`node --test`, pytest, `go test`). `true` uses the built-in JS/TS
+conventions; the object form extends or replaces them:
+
+```yaml
+steps:
+  test:
+    run:
+      files: bun test {files}
+      project: bun test
+    files: "**/*.{ts,tsx,vue,feature}"
+    related-tests:
+      defaults: true                # keep the built-in JS/TS rules (default)
+      tests: "**/*.steps.ts"        # extra globs for files that are tests
+      map:                          # extra source → test rules
+        - from: "**/*.feature"
+          to: "{dir}/{stem}.steps.ts"
+      always:                       # extra tests, if they exist
+        - test/smoke.test.ts                          # whenever the step runs
+        - { when: "config/**", add: test/config.test.ts }  # when config/ changed
+```
+
+| Field | Type | Description |
+|---|---|---|
+| `defaults` | boolean | Keep the built-in rules: `*.test.*` / `*.spec.*` beside the source or in `__tests__/`, for ts/tsx/js/jsx/mjs/cjs and `.vue` sources, ignoring `.d.ts`. Default `true` |
+| `tests` | glob \| glob[] | Files that are tests themselves; an edited one is passed through |
+| `map` | `{ from, to }[]` | `from`: globs of source files (`!glob` excludes). `to`: path templates with `{dir}`, `{subdir}`, `{name}`, `{stem}`, `{ext}` and `{a,b}` alternations |
+| `always` | (path \| `{ when, add }`)[] | Tests to add: a path when the step runs at all, `{ when, add }` when a changed file matches `when` |
+
+Only candidates that exist are kept. When the mapping selects nothing
+after a file selection, the step is skipped (`no related tests for N
+changed files`) rather than run with an empty list. It is a name match,
+not an import graph, so keep the full suite in CI. Full semantics in
+[pipelines-and-steps](./pipelines-and-steps.md#related-tests-by-name).
 
 ## Pipelines
 
