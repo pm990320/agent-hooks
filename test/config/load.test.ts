@@ -1,4 +1,13 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  spyOn,
+  test,
+} from "bun:test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -16,6 +25,7 @@ import {
   parseConfigText,
   type LoaderFs,
 } from "../../src/config/load.ts";
+import { loadProjectConfig } from "../../src/config/project.ts";
 import { ConfigSchema } from "../../src/config/schema.ts";
 
 /**
@@ -31,7 +41,9 @@ function memFs(files: Record<string, string>): LoaderFs {
     read(filePath) {
       const content = files[filePath];
       if (content === undefined) {
-        return Promise.reject(new Error(`ENOENT: ${filePath}`));
+        return Promise.reject(
+          Object.assign(new Error(`ENOENT: ${filePath}`), { code: "ENOENT" }),
+        );
       }
       return Promise.resolve(content);
     },
@@ -215,6 +227,144 @@ describe("loadConfig", () => {
     });
     expect(loaded.config.name).toBe("override");
     expect(loaded.localPath).toBe("/repo/custom/agent-hooks.local.yml");
+  });
+});
+
+describe("loadConfig — job pools", () => {
+  const project = "/repo/agent-hooks.yml";
+  const local = "/repo/agent-hooks.local.yml";
+  const machine = "/user-config/agent-hooks/pools.yml";
+  const pooled = "pools: { heavy: 2 }\nsteps: { build: { run: x, pool: heavy } }";
+  const originalXdg = process.env.XDG_CONFIG_HOME;
+
+  async function configError(load: Promise<unknown>): Promise<ConfigError> {
+    try {
+      await load;
+    } catch (err) {
+      if (err instanceof ConfigError) return err;
+      throw err;
+    }
+    throw new Error("Expected a ConfigError");
+  }
+
+  beforeEach(() => {
+    process.env.XDG_CONFIG_HOME = "/user-config";
+  });
+  afterEach(() => {
+    if (originalXdg === undefined) delete process.env.XDG_CONFIG_HOME;
+    else process.env.XDG_CONFIG_HOME = originalXdg;
+  });
+
+  test("validates after merging local declarations and assignments, with no machine file", async () => {
+    const fs = memFs({
+      [project]: "pools: { cpu: 3 }\nsteps: { build: { run: x, pool: heavy }, check: { run: y } }",
+      [local]: "pools: { heavy: 1, cpu: 2 }\nsteps: { check: { pool: cpu } }",
+    });
+    const { config } = await loadConfigFromPath(project, fs);
+    expect(config.pools).toEqual({ heavy: 1, cpu: 2 });
+    expect(config.steps.check?.pool).toBe("cpu");
+  });
+
+  test("applies machine limits last, up or down, to declared pools only", async () => {
+    const fs = memFs({
+      [project]: `${pooled}\nenv: { XDG_CONFIG_HOME: /ignored }`,
+      [local]: "pools: { heavy: 3, cpu: 1, other: 2 }\nsteps: { check: { run: y, pool: cpu } }",
+      [machine]: "pools: { heavy: 1, cpu: 4, elsewhere: 6 }",
+    });
+    const loaded = await loadConfig({ cwd: "/repo", fs });
+    expect(loaded.config.pools).toEqual({ heavy: 1, cpu: 4, other: 2 });
+    expect(loaded.localPath).toBe(local);
+  });
+
+  test("workspaces resolve their own pool counts without inheriting root declarations", async () => {
+    const workspace = "/repo/app/agent-hooks.yml";
+    const files = {
+      [project]: `${pooled}\nworkspaces: [app]`,
+      [workspace]: pooled,
+      "/repo/app/agent-hooks.local.yml": "pools: { heavy: 1 }",
+    };
+    const fs = {
+      ...memFs(files),
+      listDir: (dir: string) => Promise.resolve(dir === "/repo" ? ["app"] : []),
+      isDirectory: (dir: string) => Promise.resolve(dir === "/repo/app"),
+    };
+    const loaded = await loadProjectConfig({ cwd: "/repo", fs });
+    expect(loaded.mode).toBe("monorepo");
+    if (loaded.mode !== "monorepo") return;
+    expect(loaded.root.config.pools).toEqual({ heavy: 2 });
+    expect(loaded.workspaces[0]?.config.pools).toEqual({ heavy: 1 });
+    files[workspace] = "steps: { build: { run: x, pool: other } }";
+    files[project] = "workspaces: [app]\npools: { other: 2 }";
+    const error = await configError(loadProjectConfig({ cwd: "/repo", fs }));
+    expect(error.path).toBe(workspace);
+    expect(error.details).toContain('Unknown pool "other"');
+  });
+
+  test("rejects undeclared pools before applying machine settings", async () => {
+    const fs = memFs({
+      [project]: "steps: { build: { run: x, pool: hevy } }",
+      [machine]: "pools: { hevy: 1 }",
+    });
+    const error = await configError(loadConfigFromPath(project, fs));
+    expect(error.path).toBe(project);
+    expect(error.details).toContain('steps.build.pool: Unknown pool "hevy"');
+  });
+
+  test("an unsafe pool key in a local override cannot be silently dropped", async () => {
+    const fs = memFs({ [project]: pooled, [local]: "pools: { __proto__: 1 }" });
+    const error = await configError(loadConfigFromPath(project, fs));
+    expect(error.details).toContain("pools.__proto__");
+  });
+
+  test("skips machine file discovery when no step uses a pool", async () => {
+    const fs = memFs({
+      [project]: "pools: { heavy: 2 }\nsteps: { lint: { run: x } }",
+      [machine]: "broken: [",
+    });
+    const exists = spyOn(fs, "exists");
+    const read = spyOn(fs, "read");
+    const { config } = await loadConfigFromPath(project, fs);
+    expect(config.pools).toEqual({ heavy: 2 });
+    expect(exists).not.toHaveBeenCalledWith(machine);
+    expect(read).not.toHaveBeenCalledWith(machine);
+  });
+
+  test("uses ~/.config for absent, empty, or relative XDG_CONFIG_HOME", async () => {
+    const fs = memFs({
+      [project]: pooled,
+      [path.join(os.homedir(), ".config/agent-hooks/pools.yml")]: "pools: { heavy: 4 }",
+    });
+    for (const xdg of [undefined, "", "relative"]) {
+      if (xdg === undefined) delete process.env.XDG_CONFIG_HOME;
+      else process.env.XDG_CONFIG_HOME = xdg;
+      const { config } = await loadConfigFromPath(project, fs);
+      expect(config.pools).toEqual({ heavy: 4 });
+    }
+  });
+
+  test.each([
+    "",
+    "pools: [",
+    "pool: { heavy: 1 }",
+    "pools: { heavy: 0 }",
+    "pools: { ../unsafe: 1 }",
+    "pools: { heavy: 1 }\nsteps: { build: { pool: heavy } }",
+  ])("rejects malformed or unexpected machine settings: %s", async (source) => {
+    const fs = memFs({ [project]: pooled, [machine]: source });
+    const error = await configError(loadConfigFromPath(project, fs));
+    expect(error.path).toBe(machine);
+    expect(error.details).toBeTruthy();
+  });
+
+  test("reports an unreadable machine file even when exists() returns false", async () => {
+    const fs = memFs({ [project]: pooled });
+    const read = fs.read.bind(fs);
+    fs.read = (file) => file === machine
+      ? Promise.reject(Object.assign(new Error("permission denied"), { code: "EACCES" }))
+      : read(file);
+    const error = await configError(loadConfigFromPath(project, fs));
+    expect(error.path).toBe(machine);
+    expect(error.details).toBe("permission denied");
   });
 });
 

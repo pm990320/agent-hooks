@@ -244,6 +244,7 @@ export async function runFixCommand(
         repoRoot,
         env: pipelineEnv,
         git,
+        onPoolWait: deps.writeErr,
         onStepStart: (info) => reporter.stepStart(info),
         onStepEnd: (outcome) => reporter.stepEnd(outcome),
       },

@@ -94,6 +94,25 @@ describe("runListCommand", () => {
     expect(text).toContain("parallel");
   });
 
+  test("shows the configured pool and slot count only on pooled steps", async () => {
+    const loaded: LoadedConfig = {
+      ...loadedFixture(),
+      config: ConfigSchema.parse({
+        pools: { heavy: 2, serial: 1 },
+        steps: {
+          build: { run: "x", pool: "heavy", tags: ["slow"] },
+          check: { run: "y", pool: "serial" },
+          clean: { run: "z" },
+        },
+      }),
+    };
+    const { deps, out } = fakeDeps({ load: () => Promise.resolve(loaded) });
+    expect(await runListCommand(deps)).toBe(0);
+    expect(out()).toContain("build — [slow] (pool: heavy, 2 slots)");
+    expect(out()).toContain("check — (pool: serial, 1 slot)");
+    expect(out()).toContain("  clean\n");
+  });
+
   test("handles an empty config cleanly", async () => {
     const empty: LoadedConfig = {
       config: ConfigSchema.parse({}),

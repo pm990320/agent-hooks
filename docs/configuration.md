@@ -6,8 +6,9 @@ agent-hooks reads its config from one of:
 2. `./agent-hooks.yml`
 3. `./.config/agent-hooks.yaml` / `.json` / `.json5`
 
-Local overrides (git-ignored) live in `agent-hooks.local.yml`
-alongside the main file and are merged on top.
+Local overrides live in `agent-hooks.local.yml` alongside the main
+file and are merged on top. Add that filename to your project's
+`.gitignore` to keep overrides local.
 
 ## Schema
 
@@ -32,6 +33,7 @@ agent-hooks schema > schema.json
 |---|---|---|
 | `name` | string | Project name for display in reports |
 | `steps` | map | Named steps — reusable units of work |
+| `pools` | map | [Shared job pools](#shared-job-pools) and their slot counts |
 | `pipelines` | map | Named pipelines — ordered/parallel groups of steps |
 | `workspaces` | string[] | Root-only workspace manifest that activates coordinated monorepo mode |
 | `monorepo` | object | Root-only monorepo coordination settings |
@@ -139,6 +141,76 @@ hooks:
 `--if-missing` makes the command a fast no-op when hooks are already
 wired — see [cli.md](./cli.md#install).
 
+## Shared job pools
+
+Give several steps the same pool to limit their combined load. This
+example lets two builds, two test runs, or one of each run at once
+across all agents and worktrees for the same user on this machine.
+Further commands wait in arrival order.
+
+```yaml
+# .config/agent-hooks.yml
+pools:
+  heavy: 2
+steps:
+  build:
+    run: bun run build
+    invocation: project
+    pool: heavy
+  test:
+    run: bun test
+    invocation: project
+    pool: heavy
+```
+
+To run just one of these commands at a time on a laptop, put this
+in `~/.config/agent-hooks/pools.yml` (or
+`$XDG_CONFIG_HOME/agent-hooks/pools.yml` if set to an absolute path).
+
+```yaml
+pools:
+  heavy: 1
+```
+
+### Which limit applies?
+
+1. Declare each pool in the project or workspace config that uses it.
+   The count must be a positive integer. An unknown name fails validation.
+2. The usual `agent-hooks.local.yml` override can change a count or add
+   both the declaration and the step assignments for just that checkout.
+3. The optional machine file wins for matching names. It can raise or
+   lower the count across all checkouts. It accepts only `pools`, and
+   can't assign jobs. Use `agent-hooks list` to see the resolved settings.
+4. If running or queued commands still disagree, the smallest of their
+   limits controls new admissions. For example, if two jobs are running
+   and a one-slot request arrives, both finish before it starts. When it
+   exits, the remaining jobs can use two slots again. No job is preempted
+   and no old limit persists after its last request leaves.
+
+Pool names are case-sensitive and shared across repositories. Use a
+specific name such as `myapp-build` for an independent queue. Names start
+with an ASCII letter or digit and can contain letters, digits, dots,
+underscores and hyphens, up to 64 characters.
+
+### What takes a slot?
+
+Each command takes one slot, including each parallel file or directory,
+chunk, fallback, and `fix` invocation. Skipped steps and preflight checks
+take none. Pipeline parallelism, `--jobs`, and step `parallel` still apply.
+A command's `timeout-ms` starts once it gets its slot. The CLI reports a
+wait once per step. Agent hooks keep their usual quiet success behavior.
+
+Keep the work in the foreground. Tools that start their own worker
+processes still use one slot per command, so set the tool's worker count
+separately if needed. If a step calls agent-hooks again, put the pool on
+the innermost step. Nested acquisitions fail to prevent deadlocks.
+
+The queue uses temporary tickets under `$XDG_CACHE_HOME/agent-hooks/pools`
+(default `~/.cache/agent-hooks/pools`). Agents must share the same local
+cache and process namespace. The next request clears abandoned tickets
+after an interruption. Keep this directory intact while jobs are active.
+Steps without a pool need no queue storage.
+
 ## Steps
 
 A step is a named command with file-scoping metadata. Example:
@@ -174,6 +246,7 @@ steps:
 | `marker` | string \| string[] | — | Marker file(s) for `invocation: per-marker-dir` |
 | `exclude-ancestors` | string \| string[] | — | Ancestor segment(s) to skip while resolving marker dirs |
 | `parallel` | number | `1` | Per-target concurrency for `per-file`, `per-directory`, and `per-marker-dir` |
+| `pool` | string | — | Take one slot per command in a [shared job pool](#shared-job-pools) |
 | `tags` | string[] | `[]` | Tags for pipeline include/exclude filtering |
 | `requires` | array | `[]` | Preflight checks — see [Step requires](#step-requires) |
 | `on-missing` | enum | context-dependent | What to do when `requires` fails |
@@ -449,5 +522,6 @@ When the same value is defined in multiple places, later wins:
 2. Stack-detection template fragments
 3. `.config/agent-hooks.yml`
 4. `agent-hooks.local.yml`
-5. Environment variables (`AGENT_HOOKS_*`)
-6. CLI flags
+5. Machine `pools.yml` for declared pool counts
+6. Environment variables (`AGENT_HOOKS_*`)
+7. CLI flags

@@ -1,6 +1,7 @@
 import type { Config, Pipeline, Step } from "../config/schema.ts";
 import { evaluateGate } from "./change-gates.ts";
 import { filterByGlob, type GitRunner } from "./files.ts";
+import { pooledExec } from "./pools.ts";
 import {
   defaultPreflightResolver,
   evaluatePreflight,
@@ -63,6 +64,8 @@ export interface PipelineOptions {
   readonly outputMode?: ExecOutputMode;
   /** Called just before a step's command is executed. */
   readonly onStepStart?: (info: { name: string; tags: readonly string[] }) => void;
+  /** Once per step, when the first invocation has to queue. */
+  readonly onPoolWait?: (message: string) => void;
   /** Called after a step finishes (or is skipped by the step runner). */
   readonly onStepEnd?: (outcome: StepOutcome) => void;
 }
@@ -319,6 +322,17 @@ async function runOneStep(
 
   options.onStepStart?.({ name: entry.name, tags: entry.step.tags });
   const filtered = filterByGlob(options.files, entry.step.files);
+  let stepExec = exec;
+  const pool = entry.step.pool;
+  if (pool !== undefined) {
+    const slots = options.config.pools?.[pool];
+    if (slots === undefined) throw new Error(`Unknown pool "${pool}"`);
+    stepExec = pooledExec(exec, pool, slots, (limit) => {
+      options.onPoolWait?.(
+        `  ↳ ${entry.name} queued for pool "${pool}" (limit ${String(limit)})\n`,
+      );
+    });
+  }
   const result = await runStep(
     {
       name: entry.name,
@@ -333,7 +347,7 @@ async function runOneStep(
       ...(options.shard ? { shard: options.shard.spec } : {}),
       ...(entry.targetFilter ? { targetFilter: entry.targetFilter } : {}),
     },
-    exec,
+    stepExec,
   );
   const skippedByArea =
     result.status === "skipped" &&

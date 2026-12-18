@@ -60,6 +60,7 @@ import {
   type ShardAssignment,
   type ShardSpec,
 } from "../runners/shard.ts";
+import { poolCommand } from "../runners/pools.ts";
 import { registerChild } from "../runners/process-registry.ts";
 import { routeRepoFiles } from "../runners/workspace-paths.ts";
 import { resolveSkipDirectives } from "../runners/skip-directives.ts";
@@ -511,6 +512,7 @@ async function executeResolvedTarget(
       ...(args.jobs !== undefined ? { jobs: args.jobs } : {}),
       ...(args.forceGates ? { forceGates: true } : {}),
       ...(options.shard ? { shard: options.shard } : {}),
+      onPoolWait: deps.writeErr,
       onStepStart: (info) => {
         reporter.stepStart(info);
         const step = resolved.config.steps[info.name];
@@ -904,7 +906,7 @@ export const defaultRunDeps: Omit<RunCommandDeps, "cwd" | "env"> & {
   makeGit(cwd) {
     return createGitRunner(cwd, defaultSpawner);
   },
-  async exec({ command, cwd, env, stdin, output, timeoutMs }) {
+  async exec({ command, cwd, env, stdin, output, timeoutMs, poolTicket }) {
     const start = Date.now();
     // `inherit` is the right default for the most common case: a
     // sequential pipeline whose output the user wants to see live.
@@ -922,106 +924,57 @@ export const defaultRunDeps: Omit<RunCommandDeps, "cwd" | "env"> & {
         ? forced
         : (output ?? "inherit");
 
-    function runWithTimeout(
-      proc: { exited: Promise<number>; kill: (signal?: NodeJS.Signals) => void },
-    ): Promise<{ exitCode: number; timedOut: boolean }> {
-      if (timeoutMs === undefined || timeoutMs <= 0) {
-        return proc.exited.then((code) => ({ exitCode: code, timedOut: false }));
-      }
-      return new Promise((resolve) => {
-        let settled = false;
-        const finish = (exitCode: number, timedOut: boolean): void => {
-          if (settled) return;
-          settled = true;
-          resolve({ exitCode, timedOut });
-        };
-        const termTimer = setTimeout(() => {
+    const proc = spawnProcess({
+      cmd: ["sh", "-c", poolTicket ? poolCommand(command, poolTicket) : command],
+      cwd,
+      env,
+      processGroup: poolTicket !== undefined,
+      stdin: stdin !== undefined ? "pipe" : "inherit",
+      stdout: mode === "inherit" ? "inherit" : "pipe",
+      stderr: mode === "inherit" ? "inherit" : "pipe",
+    });
+    const dispose = registerChild(proc);
+    let termTimer: ReturnType<typeof setTimeout> | undefined;
+    let killTimer: ReturnType<typeof setTimeout> | undefined;
+    let timedOut = false;
+    try {
+      if (stdin !== undefined && proc.stdin) proc.stdin.end(stdin);
+      if (timeoutMs !== undefined && timeoutMs > 0) {
+        termTimer = setTimeout(() => {
+          timedOut = true;
           try {
             proc.kill("SIGTERM");
           } catch {
-            // already dead
+            // Already dead.
           }
-          // Give the child a moment to clean up, then SIGKILL.
-          const killTimer = setTimeout(() => {
+          killTimer = setTimeout(() => {
             try {
               proc.kill("SIGKILL");
             } catch {
-              // already dead
+              // Already dead.
             }
           }, 1000);
-          (killTimer as unknown as { unref?: () => void }).unref?.();
+          killTimer.unref();
         }, timeoutMs);
-        (termTimer as unknown as { unref?: () => void }).unref?.();
-        void proc.exited.then((code) => {
-          clearTimeout(termTimer);
-          // exit code 124 is the conventional "timed out" code (GNU
-          // timeout). Use it whenever we hit the deadline regardless
-          // of what the child actually returned.
-          if (Date.now() - start >= timeoutMs) {
-            finish(124, true);
-          } else {
-            finish(code, false);
-          }
-        });
-      });
-    }
-
-    if (mode === "inherit") {
-      // Stream child stdio straight through to the parent. Test
-      // harnesses that need to capture output should set output:
-      // 'buffered' explicitly (or rely on the pipeline runner doing
-      // it for parallel pipelines).
-      const proc = spawnProcess({
-        cmd: ["sh", "-c", command],
-        cwd,
-        env,
-        stdin: stdin !== undefined ? "pipe" : "inherit",
-        stdout: "inherit",
-        stderr: "inherit",
-      });
-      const dispose = registerChild(proc);
-      try {
-        if (stdin !== undefined && proc.stdin) {
-          proc.stdin.end(stdin);
-        }
-        const { exitCode, timedOut } = await runWithTimeout(proc);
-        return {
-          exitCode,
-          durationMs: Date.now() - start,
-          ...(timedOut ? { timedOut: true } : {}),
-        };
-      } finally {
-        dispose();
+        termTimer.unref();
       }
-    }
 
-    // buffered: capture stdout/stderr in memory so two parallel
-    // siblings don't interleave on the parent's FDs, then flush
-    // atomically on completion.
-    const proc = spawnProcess({
-      cmd: ["sh", "-c", command],
-      cwd,
-      env,
-      stdin: stdin !== undefined ? "pipe" : "inherit",
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const dispose = registerChild(proc);
-    try {
-      if (stdin !== undefined && proc.stdin) {
-        proc.stdin.end(stdin);
-      }
       // Start the stream drains eagerly so any output already buffered
       // is captured, but don't let them block the return on a timeout:
       // `sh -c 'foo'` forks a grandchild that inherits the pipe write
       // ends, so killing sh doesn't close the read ends. On Linux that
       // leaves the reads waiting indefinitely until the grandchild
-      // naturally exits. When runWithTimeout reports timedOut, give
+      // naturally exits. On a timeout, give
       // the reads a short grace window to flush what they already have
       // and then give up on the rest.
       const stdoutPromise = streamToText(proc.stdout);
       const stderrPromise = streamToText(proc.stderr);
-      const { exitCode, timedOut } = await runWithTimeout(proc);
+      const code = await proc.exited.finally(() => {
+        clearTimeout(termTimer);
+        clearTimeout(killTimer);
+      });
+      if (timeoutMs && Date.now() - start >= timeoutMs) timedOut = true;
+      const exitCode = timedOut ? 124 : code;
       const graceMs = 500;
       const raceGrace = (promise: Promise<string>): Promise<string> =>
         Promise.race([

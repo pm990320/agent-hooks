@@ -129,6 +129,7 @@ export async function dispatchGitHook(
       cwd: options.cwd,
       ...(options.repoRoot ? { repoRoot: options.repoRoot } : {}),
       env: options.env,
+      ...(options.write ? { onPoolWait: options.write } : {}),
       onStepStart: (info) => options.reporter.stepStart(info),
       onStepEnd: (outcome) => options.reporter.stepEnd(outcome),
     },

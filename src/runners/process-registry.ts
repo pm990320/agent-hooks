@@ -29,6 +29,12 @@ export interface ChildHandle {
 }
 
 const liveChildren = new Set<ChildHandle>();
+let shuttingDown = false;
+
+/** Queued jobs must not start when a signal frees another job's slot. */
+export function isShuttingDown(): boolean {
+  return shuttingDown;
+}
 
 /** Add a child to the registry. Returns a `dispose()` to remove it. */
 export function registerChild(child: ChildHandle): () => void {
@@ -67,6 +73,7 @@ export function killAllChildren(
 /** Test-only: clear the registry without signaling. */
 export function resetRegistryForTesting(): void {
   liveChildren.clear();
+  shuttingDown = false;
 }
 
 interface SignalHandlerOptions {
@@ -114,6 +121,7 @@ export function installSignalHandlers(
   let phase: "idle" | "draining" = "idle";
 
   const handler = (): void => {
+    shuttingDown = true;
     if (phase === "draining") {
       // Second signal — escalate immediately.
       killAllChildren("SIGKILL");
