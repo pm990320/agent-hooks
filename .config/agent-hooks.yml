@@ -5,6 +5,11 @@
 
 name: agent-hooks
 
+# agent-hooks >= 0.7.0. Heavy jobs share slots across worktrees and repositories.
+# Override the count in ~/.config/agent-hooks/pools.yml.
+pools:
+  overlord-heavy: 2
+
 steps:
   lint:
     run: bun run lint
@@ -13,18 +18,21 @@ steps:
     description: Run the project's `lint` script via bun
 
   typecheck:
+    pool: overlord-heavy
     run: bun run typecheck
     invocation: project
     tags: [fast]
     description: TypeScript project check via bun
 
   test:
+    pool: overlord-heavy
     run: bun test --coverage
     invocation: project
     tags: [fast]
     description: Run tests via bun
 
   build:
+    pool: overlord-heavy
     run: bun run build
     invocation: project
     tags: [slow, build]
