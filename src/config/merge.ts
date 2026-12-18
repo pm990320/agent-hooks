@@ -8,13 +8,13 @@ export function deepMerge(base: unknown, override: unknown): unknown {
     return override === undefined ? base : override;
   }
 
-  const result: Record<string, unknown> = { ...base };
+  // Spread creates own properties even for "__proto__", so validation can
+  // reject unsafe names in local overrides just as it does in the base.
+  const result: Record<string, unknown> = { ...base, ...override };
   for (const [key, value] of Object.entries(override)) {
-    const existing = result[key];
+    const existing = base[key];
     if (isPlainObject(existing) && isPlainObject(value)) {
       result[key] = deepMerge(existing, value);
-    } else {
-      result[key] = value;
     }
   }
   return result;

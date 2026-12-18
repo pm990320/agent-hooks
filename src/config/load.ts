@@ -1,10 +1,11 @@
+import os from "node:os";
 import path from "node:path";
 import YAML from "yaml";
 import JSON5 from "json5";
 import type { ZodError } from "zod";
 import { ConfigError, ConfigNotFoundError } from "./errors.ts";
 import { deepMerge } from "./merge.ts";
-import { ConfigSchema, type Config } from "./schema.ts";
+import { ConfigSchema, MachinePoolsSchema, type Config } from "./schema.ts";
 
 // Search priority — PLAN §3.1.
 export const CONFIG_CANDIDATES: readonly string[] = [
@@ -154,6 +155,43 @@ export async function findLocalOverrideFor(
   return findFirstInDir(configRootDir(sourcePath), LOCAL_OVERRIDES, fs);
 }
 
+async function applyMachinePoolOverrides(
+  config: Config,
+  fs: LoaderFs,
+): Promise<void> {
+  const { pools, steps } = config;
+  if (!pools || !Object.values(steps).some((step) => step.pool !== undefined)) {
+    return;
+  }
+
+  const xdg = process.env.XDG_CONFIG_HOME;
+  const configDir =
+    xdg && path.isAbsolute(xdg) ? xdg : path.join(os.homedir(), ".config");
+  const filePath = path.join(configDir, "agent-hooks", "pools.yml");
+  let source: string;
+  try {
+    // exists() also returns false for permission errors. Only ENOENT is optional.
+    source = await fs.read(filePath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return;
+    throw new ConfigError(`Failed to read ${filePath}`, {
+      path: filePath,
+      details: err instanceof Error ? err.message : String(err),
+    });
+  }
+
+  const parsed = MachinePoolsSchema.safeParse(parseConfigText(source, filePath));
+  if (!parsed.success) {
+    throw new ConfigError(`Invalid config in ${filePath}`, {
+      path: filePath,
+      details: formatZodError(parsed.error),
+    });
+  }
+  for (const [name, slots] of Object.entries(parsed.data.pools)) {
+    if (Object.hasOwn(pools, name)) pools[name] = slots;
+  }
+}
+
 export async function loadConfigFromPath(
   sourcePath: string,
   fs: LoaderFs = defaultFs,
@@ -175,6 +213,7 @@ export async function loadConfigFromPath(
     });
   }
 
+  await applyMachinePoolOverrides(parsed.data, fs);
   return {
     config: parsed.data,
     sourcePath,

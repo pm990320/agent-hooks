@@ -16,6 +16,8 @@
   no generated second config to keep in sync
 - Supports service-owned monorepos: root manifest, per-service configs,
   repo-root coordination, and service-relative paths
+- Queues heavy commands across agents and worktrees with
+  [shared job pools](./docs/configuration.md#shared-job-pools)
 
 ## Install
 

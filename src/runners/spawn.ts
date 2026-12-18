@@ -21,6 +21,8 @@ export interface SpawnOptions {
   readonly stdin?: "pipe" | "inherit";
   readonly stdout?: "pipe" | "inherit";
   readonly stderr?: "pipe" | "inherit";
+  /** Isolate a pooled shell and its workers so cancellation reaches both. */
+  readonly processGroup?: boolean;
 }
 
 export interface SpawnHandle {
@@ -35,9 +37,11 @@ export interface SpawnHandle {
 
 export function spawnProcess(options: SpawnOptions): SpawnHandle {
   const [cmd = "sh", ...args] = options.cmd;
+  const grouped = options.processGroup === true && process.platform !== "win32";
   const child: ChildProcess = spawn(cmd, args, {
     cwd: options.cwd,
     env: options.env,
+    detached: grouped,
     stdio: [
       options.stdin ?? "inherit",
       options.stdout ?? "inherit",
@@ -45,8 +49,18 @@ export function spawnProcess(options: SpawnOptions): SpawnHandle {
     ],
   });
 
+  let stopping = false;
   const exited = new Promise<number>((resolve, reject) => {
     child.on("exit", (code: number | null) => {
+      // The shell can exit on TERM before a worker that ignores it.
+      // Finish cancellation before letting the next job claim the slot.
+      if (stopping && child.pid) {
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch {
+          // The whole group already exited.
+        }
+      }
       resolve(code ?? 1);
     });
     child.on("error", (err: Error) => {
@@ -60,8 +74,9 @@ export function spawnProcess(options: SpawnOptions): SpawnHandle {
     stderr: child.stderr ?? null,
     stdin: child.stdin ?? null,
     kill(signal?: NodeJS.Signals | number): boolean {
-      if (typeof signal === "number") {
-        return child.kill(signal);
+      if (grouped && child.pid) {
+        stopping = true;
+        return process.kill(-child.pid, signal ?? "SIGTERM");
       }
       return child.kill(signal);
     },

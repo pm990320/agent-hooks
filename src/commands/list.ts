@@ -14,7 +14,7 @@ import { ExitError } from "../cli.ts";
 import { ConfigError, ConfigNotFoundError } from "../config/errors.ts";
 import { loadConfig, type LoadedConfig } from "../config/load.ts";
 import { loadProjectConfig, type LoadedProject } from "../config/project.ts";
-import type { Pipeline, Step } from "../config/schema.ts";
+import type { Config, Pipeline, Step } from "../config/schema.ts";
 
 export interface ListCommandDeps {
   readonly cwd: string;
@@ -95,7 +95,7 @@ function writeConfigListing(
   } else {
     const nameWidth = longest(stepEntries.map(([name]) => name));
     for (const [name, step] of stepEntries) {
-      write(formatStepLine(name, step, nameWidth));
+      write(formatStepLine(name, step, nameWidth, config.pools));
     }
   }
 
@@ -118,12 +118,21 @@ function longest(names: readonly string[]): number {
   return max;
 }
 
-function formatStepLine(name: string, step: Step, nameWidth: number): string {
+function formatStepLine(
+  name: string,
+  step: Step,
+  nameWidth: number,
+  pools: Config["pools"],
+): string {
   const pad = name.padEnd(nameWidth);
   const parts: string[] = [];
   if (step.description) parts.push(step.description);
   if (step.tags.length > 0) parts.push(`[${step.tags.join(", ")}]`);
   if (step.fix) parts.push("(has --fix)");
+  if (step.pool && pools) {
+    const slots = pools[step.pool];
+    parts.push(`(pool: ${step.pool}, ${String(slots)} ${slots === 1 ? "slot" : "slots"})`);
+  }
   const suffix = parts.length > 0 ? ` — ${parts.join(" ")}` : "";
   return `  ${pad}${suffix}\n`;
 }

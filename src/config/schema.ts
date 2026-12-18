@@ -6,6 +6,33 @@ const NonEmptyString = z.string().min(1);
 
 const StringOrArray = z.union([NonEmptyString, z.array(NonEmptyString).min(1)]);
 
+// --- Machine-wide job pools ----------------------------------------------
+
+const poolNameError =
+  "Pool names must start with a letter or digit and use only A-Z, a-z, 0-9, '.', '_' or '-' (max 64 characters)";
+const PoolName = z
+  .string()
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, poolNameError);
+
+const Pools = z.preprocess(
+  (value: Record<string, number>, ctx) => {
+    // Zod records silently discard this key before validating key names.
+    if (value != null && Object.hasOwn(value, "__proto__")) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["__proto__"],
+        message: poolNameError,
+      });
+    }
+    return value;
+  },
+  z.record(PoolName, z.number().int().positive(), {
+    error: (issue) => issue.code === "invalid_key" ? poolNameError : undefined,
+  }),
+);
+
+export const MachinePoolsSchema = z.object({ pools: Pools }).strict();
+
 // --- Step.run ------------------------------------------------------------
 //
 // Two forms per PLAN §5.4a:
@@ -140,6 +167,7 @@ export const StepSchema = z
     "exclude-ancestors": StringOrArray.optional(),
     chunk: z.number().int().positive().optional(),
     parallel: z.number().int().positive().optional(),
+    pool: PoolName.optional(),
     tags: z.array(NonEmptyString).default([]),
     requires: z.array(RequireCheck).default([]),
     "on-missing": OnMissing.optional(),
@@ -396,6 +424,7 @@ export const ConfigSchema = z
     $schema: NonEmptyString.optional(),
     name: NonEmptyString.optional(),
     workspaces: z.array(NonEmptyString).min(1).optional(),
+    pools: Pools.optional(),
     steps: z.record(NonEmptyString, StepSchema).default({}),
     pipelines: z.record(NonEmptyString, PipelineSchema).default({}),
     git: GitSchema.optional(),
@@ -406,7 +435,18 @@ export const ConfigSchema = z
     doctor: DoctorSchema.optional(),
     monorepo: MonorepoSchema.optional(),
   })
-  .strict();
+  .strict()
+  .superRefine(({ steps, pools }, ctx) => {
+    for (const [name, step] of Object.entries(steps)) {
+      if (step.pool !== undefined && (!pools || !Object.hasOwn(pools, step.pool))) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["steps", name, "pool"],
+          message: `Unknown pool "${step.pool}". Declare it under pools in this project's config.`,
+        });
+      }
+    }
+  });
 
 // --- Inferred types ------------------------------------------------------
 

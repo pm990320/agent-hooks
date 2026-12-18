@@ -92,6 +92,8 @@ export interface ExecInput {
   readonly command: string;
   readonly cwd: string;
   readonly env: Record<string, string>;
+  /** The command registers here before starting work in a shared pool. */
+  readonly poolTicket?: string;
   readonly stdin?: string;
   /** Defaults to `inherit` (callers should pick explicitly). */
   readonly output?: ExecOutputMode;

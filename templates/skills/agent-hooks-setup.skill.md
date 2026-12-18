@@ -68,6 +68,17 @@ pipelines:
 audits) goes in `ci` only — tag it `[slow]` and the other pipelines
 auto-exclude it.
 
+## Shared job pools
+
+When multiple agents run heavy jobs on one machine, declare a top-level
+`pools: { heavy: 2 }` and add `pool: heavy` to each expensive step.
+Every invocation takes one slot across worktrees and repositories for
+the same user. A gitignored `agent-hooks.local.yml` can set this up for
+one checkout. To change the count everywhere, put `pools: { heavy: 1 }`
+in `~/.config/agent-hooks/pools.yml` (under `$XDG_CONFIG_HOME` if set).
+Check the result with `agent-hooks list`. Put pools on the innermost
+commands only. Nested pool requests fail to prevent deadlocks.
+
 ## Fast feedback: the two-form `run:` pattern
 
 The single most important optimization. Most linters and test

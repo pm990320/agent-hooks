@@ -661,7 +661,9 @@ pipelines:
 
 - `parallel: false` *(default)* — run in order, fail-fast
 - `parallel: true` — run concurrently, fail-fast unless `continue-on-error: true`
-- Concurrency cap: `min(steps, cpus)` by default, override with `--jobs N`
+- Use `--jobs N` to limit parallel steps in one pipeline. Use a
+  [shared job pool](./configuration.md#shared-job-pools) to queue commands
+  across CLI runs, Git hooks, agents, and worktrees on the same machine.
 - Across machines: `--shard i/n` runs one share of the pipeline in each
   CI job. See [sharding](./sharding.md)
 

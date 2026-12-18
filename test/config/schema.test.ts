@@ -321,6 +321,45 @@ describe("PipelineSchema", () => {
   });
 });
 
+describe("ConfigSchema — job pools", () => {
+  test("accepts named pools and leaves unpooled steps alone", () => {
+    const config = ConfigSchema.parse({
+      pools: { "cpu_1.build-x": 2 },
+      steps: {
+        build: { run: "x", pool: "cpu_1.build-x" },
+        lint: { run: "y" },
+      },
+    });
+    expect(config.steps.build?.pool).toBe("cpu_1.build-x");
+    expect(config.steps.lint?.pool).toBeUndefined();
+    expect(ConfigSchema.parse({}).pools).toBeUndefined();
+  });
+
+  test("checks names on both pool declarations and assignments", () => {
+    for (const pool of ["", " ", "..", "../cpu", "a/b", "a b", "__proto__", "a".repeat(65)]) {
+      expect(() => ConfigSchema.parse({ pools: { [pool]: 1 } })).toThrow(/Pool names/);
+      expect(() => StepSchema.parse({ run: "x", pool })).toThrow(/Pool names/);
+    }
+    expect(() => StepSchema.parse({ run: "x", pool: 2 })).toThrow();
+    expect(() => StepSchema.parse({ run: "x", pools: "cpu" })).toThrow();
+    expect(() => ConfigSchema.parse({ pool: { cpu: 1 } })).toThrow();
+  });
+
+  test("rejects slot counts other than positive integers", () => {
+    for (const slots of [0, -1, 1.5, "2", true, null, { slots: 2 }]) {
+      expect(() => ConfigSchema.parse({ pools: { cpu: slots } })).toThrow();
+    }
+    expect(() => ConfigSchema.parse({ pools: null })).toThrow();
+  });
+
+  test("inherited property names are not declarations", () => {
+    expect(() => ConfigSchema.parse({
+      pools: {},
+      steps: { build: { run: "x", pool: "constructor" } },
+    })).toThrow(/Unknown pool/);
+  });
+});
+
 describe("ConfigSchema — root", () => {
   test("accepts an empty config and fills in defaults", () => {
     const config = ConfigSchema.parse({});

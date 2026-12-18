@@ -35,3 +35,9 @@ npm-debug.log*
 .env
 .env.local
 .env.*.local
+
+# Per-checkout agent-hooks settings
+agent-hooks.local.yml
+agent-hooks.local.yaml
+agent-hooks.local.json
+agent-hooks.local.json5
