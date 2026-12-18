@@ -4,6 +4,7 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "lib": ["ESNext"],
+    "types": ["node", "bun"],
 
     "strict": true,
     "noImplicitAny": true,

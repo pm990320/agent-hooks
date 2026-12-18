@@ -39,7 +39,7 @@
     "postbuild": "bash scripts/postbuild-sign.sh ./bin/agent-hooks",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "bun --bun tsrs --noEmit",
     "test": "bun test --coverage",
     "test:watch": "bun test --watch"
   },
@@ -59,6 +59,7 @@
     "@types/picomatch": "4.0.3",
     "eslint": "^9.17.0",
     "license-checker-rseidelsohn": "4.4.2",
+    "tsrs": "7.1.0-rc.5",
     "typescript": "^5.7.2",
     "typescript-eslint": "^8.18.2"
   },
