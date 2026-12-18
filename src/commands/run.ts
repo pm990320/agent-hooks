@@ -940,6 +940,8 @@ export const defaultRunDeps: Omit<RunCommandDeps, "cwd" | "env"> & {
     try {
       if (stdin !== undefined && proc.stdin) proc.stdin.end(stdin);
       if (timeoutMs !== undefined && timeoutMs > 0) {
+        // Keep both timers referenced until exit. Bun 1.2 on Linux can
+        // defer unreferenced timers until a quiet child closes its pipes.
         termTimer = setTimeout(() => {
           timedOut = true;
           try {
@@ -954,9 +956,7 @@ export const defaultRunDeps: Omit<RunCommandDeps, "cwd" | "env"> & {
               // Already dead.
             }
           }, 1000);
-          killTimer.unref();
         }, timeoutMs);
-        termTimer.unref();
       }
 
       // Start the stream drains eagerly so any output already buffered
