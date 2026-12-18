@@ -96,13 +96,20 @@ function testStepFor(
   manager: NodePackageManager,
   runner: { run: string; exec: string },
   framework: TestFramework,
+  testScript: unknown,
 ): DetectedStep {
   const bunExec = manager === "bun" ? "bunx" : runner.exec;
   if (framework === "vitest") {
+    // A Bun lockfile alone does not guarantee Vitest workers can run under Bun.
+    const vitest =
+      typeof testScript === "string" &&
+      /^bunx?\s+--bun\s+vitest(?:\s|$)/.test(testScript.trim())
+        ? "bun --bun vitest"
+        : `${bunExec} vitest`;
     return {
       run: {
-        files: `${bunExec} vitest related {files}`,
-        project: `${bunExec} vitest run`,
+        files: `${vitest} related {files}`,
+        project: `${vitest} run`,
       },
       files: "**/*.{ts,tsx,js,jsx}",
       tags: ["fast"],
@@ -133,7 +140,8 @@ function testStepFor(
 
 function nodeFragment(
   manager: NodePackageManager,
-  testFramework: TestFramework = null,
+  testFramework: TestFramework,
+  scripts: Record<string, unknown>,
 ): DetectorFragment {
   const runner = runnerFor(manager);
   return {
@@ -148,12 +156,15 @@ function nodeFragment(
         description: `Lint affected files on edit, full project on CI`,
       },
       typecheck: {
-        run: `${runner.exec} tsc --noEmit`,
+        run:
+          typeof scripts.typecheck === "string" && scripts.typecheck.trim()
+            ? `${runner.run} typecheck`
+            : `${runner.exec} tsc --noEmit`,
         invocation: "project",
         tags: ["fast"],
         description: `TypeScript project check via ${manager}`,
       },
-      test: testStepFor(manager, runner, testFramework),
+      test: testStepFor(manager, runner, testFramework, scripts.test),
       build: {
         run: `${runner.run} build`,
         invocation: "project",
@@ -210,7 +221,8 @@ function makeNodeDetector(
       if (manager !== name) return {};
       const pkg = await readPackageJson(ctx);
       const testFramework = detectTestFramework(pkg);
-      return nodeFragment(manager, testFramework);
+      const scripts = (pkg?.scripts ?? {}) as Record<string, unknown>;
+      return nodeFragment(manager, testFramework, scripts);
     },
   };
 }

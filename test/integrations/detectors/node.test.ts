@@ -154,3 +154,39 @@ describe("npmDetector", () => {
     expect(await npmDetector.detect({ cwd: "/repo", fs })).toBe(false);
   });
 });
+
+describe("project tooling", () => {
+  for (const command of ["bun --bun vitest run", "bunx --bun vitest"]) {
+    test(`respects ${command} and the project typecheck script`, async () => {
+      const fs = memFs({
+        "/repo/package.json": JSON.stringify({
+          packageManager: "bun@1.4.5",
+          devDependencies: { vitest: "5.1.2" },
+          scripts: { test: command, typecheck: "bun --bun tsrs --noEmit" },
+        }),
+      });
+      const { steps } = await bunDetector.template({ cwd: "/repo", fs });
+      expect(steps?.["test"]?.run).toEqual({
+        files: "bun --bun vitest related {files}",
+        project: "bun --bun vitest run",
+      });
+      expect(steps?.["typecheck"]?.run).toBe("bun run typecheck");
+    });
+  }
+
+  test("does not force Bun on a Node Vitest suite", async () => {
+    const fs = memFs({
+      "/repo/bun.lock": "",
+      "/repo/package.json": JSON.stringify({
+        devDependencies: { vitest: "5.1.2" },
+        scripts: { test: "vitest run", typecheck: " " },
+      }),
+    });
+    const { steps } = await bunDetector.template({ cwd: "/repo", fs });
+    expect(steps?.["test"]?.run).toEqual({
+      files: "bunx vitest related {files}",
+      project: "bunx vitest run",
+    });
+    expect(steps?.["typecheck"]?.run).toBe("bun x tsc --noEmit");
+  });
+});
