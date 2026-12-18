@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.7.0](https://github.com/pm990320/agent-hooks/compare/v0.6.0...v0.7.0) (2026-12-18)
+
+
+### Features
+
+* queue heavy commands in shared machine-local pools ([#17](https://github.com/pm990320/agent-hooks/issues/17)) ([918a32e](https://github.com/pm990320/agent-hooks/commit/918a32e3b2a2e6038b71bb3389c2c346d37b39b8))
+
+
+### Performance
+
+* check with tsrs and respect project runtime choices in generated hooks ([#18](https://github.com/pm990320/agent-hooks/issues/18)) ([ed994a0](https://github.com/pm990320/agent-hooks/commit/ed994a05e9e81d7463bdce1406f77a2b16c896e2))
+
 ## [0.6.0](https://github.com/pm990320/agent-hooks/compare/v0.5.0...v0.6.0) (2026-11-29)
 
 
